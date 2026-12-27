@@ -37,6 +37,7 @@ You can also give the exact `.model3.json` file. The command validates the files
 | --- | --- |
 | Record the stage | [OBS and monitoring](docs/operator.md#record-with-obs) |
 | Rehearse a DJ set | [Music and Mixxx](docs/operator.md#prepare-music) |
+| Check tempos, keys and cue options | [Optional djbooth analyzer](docs/djbooth.md) |
 | Speak to simulated chat | [OpenRouter and Fish](docs/operator.md#connect-the-host) |
 | Check an installation | Run `npm run doctor` or `npm run doctor -- --mixxx`. |
 | Change the code | [Development and tests](docs/development.md) |

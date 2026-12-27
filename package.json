@@ -19,6 +19,7 @@
     "setup": "python3 scripts/sample.py && npm run doctor",
     "doctor": "node scripts/doctor.ts",
     "avatar": "node scripts/avatar.ts",
+    "analyze": "node scripts/analyze.ts",
     "connected": "ENABLE_CHAT=1 node --env-file-if-exists=.env service.ts",
     "test:browser": "sh scripts/check.sh --isolation"
   },
