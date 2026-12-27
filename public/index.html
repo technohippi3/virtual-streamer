@@ -337,6 +337,9 @@
       margin: 10px 0;
       padding-left: 20px;
       gap: 4px 24px;
+      max-height: 126px;
+      overflow-y: auto;
+      scrollbar-color: #645879 #211c30;
     }
     #queue li {
       overflow-wrap: anywhere;
@@ -374,6 +377,57 @@
       h1 {
         font-size: 38px;
       }
+    }
+    #audience li {
+      margin: 10px 0;
+      overflow-wrap: anywhere;
+    }
+    #audience button,
+    #jump button {
+      padding: 6px 10px;
+      margin: 4px 5px 0 0;
+      font-size: 14px;
+    }
+    #audience ul {
+      max-height: 210px;
+      overflow: auto;
+      list-style: none;
+      padding: 0;
+    }
+    #audience small,
+    #jump output {
+      display: block;
+      margin: 8px 0;
+      font: 14px/1.45 system-ui;
+      color: #c0b6d2;
+      letter-spacing: normal;
+    }
+    #audience summary {
+      color: #f3a3ab;
+      cursor: pointer;
+    }
+    #audience {
+      margin: 12px 0;
+      font-size: 14px;
+    }
+    #jump {
+      border-top: 1px solid #3b344b;
+      padding: 5px 0;
+    }
+    #jump input {
+      accent-color: #abf2d6;
+    }
+    #queue li[aria-current] {
+      color: #abf2d6;
+      font-weight: 600;
+    }
+    #audience label {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    #jump input {
+      width: 100%;
     }
   </style>
   <main>
@@ -476,6 +530,7 @@
           </div>
           <p class="show-tip">
             She can speak on a music cue, answer chat or stay quiet.
+            <span id="review-note"></span>
           </p>
           <label id="consent" hidden
             ><input type="checkbox" id="paid" /> Allow up to
@@ -510,6 +565,36 @@
           <p id="monitor-warning" role="status" hidden></p>
         </div>
       </section>
+      <section id="jump" hidden>
+        <output id="play-time">Prepared music</output>
+        <input
+          type="range"
+          aria-label="Rehearsal position"
+          min="0"
+          value="0"
+          step="1"
+          id="set-position"
+          disabled
+        />
+        <button id="next-mix" disabled>Next transition</button>
+      </section>
+      <details id="audience" hidden>
+        <summary>
+          Live chat · <span id="feed-status">Disconnected</span>
+        </summary>
+        <button id="connect-chat">Connect chat</button>
+        <small
+          >Public messages only. Song requests stay local. During a paid show,
+          choose a message for voice or draft a private text reply. Both use the
+          show allowance.</small
+        >
+        <label
+          ><input id="auto-voice" type="checkbox" disabled /> Let her choose
+          spoken replies for this show</label
+        >
+        <ul id="audience-list"></ul>
+        <output id="feed-note"></output>
+      </details>
       <details id="requests">
         <summary>Song requests <span id="request-count"></span></summary>
         <p id="library"></p>
@@ -572,7 +657,7 @@
         <p>
           Start show sends booth events, queue titles and recent spoken context
           to OpenRouter. Send includes your message. Fish generates audio before
-          the four-second cancellation window. Start take runs the separate
+          the operator cancellation window. Start take runs the separate
           two-line sync test. Use fictional messages without personal
           information. In a take, replies also go to the OBS scene.
         </p>
@@ -694,7 +779,10 @@
       }
       if (s.cmd === "ended" || s.cmd === "stop")
         document.querySelector("#decks").textContent =
-          s.reason || "Mixxx · Scripted lines · No API calls";
+          s.reason ||
+          (document.querySelector("#jump").hidden
+            ? "Mixxx · Scripted lines · No API calls"
+            : "Prepared music · No API calls");
       mute.dataset.cmd = s.muted ? "unmute" : "mute";
       mute.textContent = s.muted ? "Unmute voice" : "Mute voice";
       statusEl.textContent =
@@ -718,4 +806,5 @@
       };
   </script>
   <script src="/chat.js"></script>
+  <script src="/audience.js"></script>
 </html>

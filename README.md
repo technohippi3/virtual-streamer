@@ -2,7 +2,7 @@
 
 Run a Live2D host in a portrait DJ booth on your computer. A local dashboard controls the avatar, speech and decks. OBS can capture the separate stage at 720 × 1280. Start with a two-minute voice rehearsal, then add your own character, tracks and optional providers.
 
-This is a rehearsal studio. The included chat is a simulator. The optional Linux Mixxx controller handles 2, 5 and 15 minute sets. Public chat, broadcasting and unattended long sets are outside the current release.
+Start with simulated chat or connect a compatible community feed in read-only mode. The optional Linux Mixxx controller handles 2, 5 and 15 minute sets. Long shows use a prepared audio file with live host controls. OBS handles recording and broadcasting. Keep an operator present.
 
 ## First run
 
@@ -37,6 +37,7 @@ You can also give the exact `.model3.json` file. The command validates the files
 | --- | --- |
 | Record the stage | [OBS and monitoring](docs/operator.md#record-with-obs) |
 | Rehearse a DJ set | [Music and Mixxx](docs/operator.md#prepare-music) |
+| Run a long set and receive community chat | [Prepared shows and live chat](docs/live.md) |
 | Check tempos, keys and cue options | [Optional djbooth analyzer](docs/djbooth.md) |
 | Speak to simulated chat | [OpenRouter and Fish](docs/operator.md#connect-the-host) |
 | Check an installation | Run `npm run doctor` or `npm run doctor -- --mixxx`. |

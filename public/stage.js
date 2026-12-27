@@ -3,6 +3,7 @@ import { replay } from "./replay.js";
 import {
   monitorTimeline,
   browserDecks,
+  preparedDecks,
   showTime,
   maySpeak,
 } from "./deck-state.js";
@@ -45,6 +46,14 @@ let take,
   clock = 0;
 const events = review ? new EventTarget() : new EventSource("/events");
 function stop() {
+  if (take?.player) {
+    const p = take.player;
+    p.onended = p.onerror = null;
+    p.pause();
+    p.removeAttribute("src");
+    p.load();
+    take.mediaNode.disconnect();
+  }
   take?.live?.abort();
   delete stage.dataset.deck;
   if (take) for (const item of take.sources) item.source.stop();
@@ -53,6 +62,10 @@ function stop() {
   level = 0;
 }
 events.onerror = () => {
+  if (take?.player) {
+    stopReply();
+    return;
+  }
   latest = 0;
   replyToken++;
   stop();
@@ -117,7 +130,7 @@ const program = fetch(review ? "/" + recording + ".json" : "/chat")
       };
       return { clipCount: 0 };
     }
-    if (info.mixxx) return info;
+    if (info.mixxx || info.prepared) return info;
     music = await Promise.all(
       info.tracks.map(async (_, i) =>
         audio.decodeAudioData(await (await fetch("/track/" + i)).arrayBuffer()),
@@ -135,22 +148,29 @@ function frame(now) {
   if (now - last < 29) return;
   const elapsed = Math.max(0, Math.min(now - last, 90));
   last = now;
-  const t = review
-    ? take.timeline.player.currentTime
-    : take
-      ? audio.currentTime - take.start
-      : -1;
+  const t = take?.player
+    ? take.player.currentTime
+    : review
+      ? take.timeline.player.currentTime
+      : take
+        ? audio.currentTime - take.start
+        : -1;
   clock = t >= 0 ? t : now / 1000;
   level = review
     ? take.timeline.mouth(t)
     : take && !silenced
-      ? voiceLevel(take.sources, t)
+      ? voiceLevel(
+          take.sources,
+          take.player ? audio.currentTime - take.start : t,
+        )
       : 0;
-  const reading = take?.live
-    ? take.timeline.sample(review ? t : audio.currentTime)
-    : take?.show
-      ? browserDecks(t, displays, take.score.length)
-      : undefined;
+  const reading = take?.player
+    ? preparedDecks(t, displays, take.score)
+    : take?.live
+      ? take.timeline.sample(review ? t : audio.currentTime)
+      : take?.show
+        ? browserDecks(t, displays, take.score.length)
+        : undefined;
 
   if (take?.show && reading) {
     const pos = take.live ? showTime(reading, take.score) : t;
@@ -223,20 +243,24 @@ function frame(now) {
       ctx.fillRect(0, 0, 720, 1280);
       ctx.globalCompositeOperation = "source-over";
     }
-    if (!take.live && t >= take.score.windows[take.next]?.at) {
+    if (
+      !take.live &&
+      !take.rehearsal &&
+      t >= take.score.windows[take.next]?.at
+    ) {
       const i = take.next++;
       command("cue?id=" + take.id + "&i=" + i).catch(() => {});
     }
   }
   stage.dataset.mouth = level.toFixed(3);
   stage.dataset.position = t.toFixed(3);
-  if (take && t >= (take.score?.length ?? 120) && !take.live) {
+  if (take && !take.player && t >= (take.score?.length ?? 120) && !take.live) {
     const id = take.id;
     stop();
     command("ended?id=" + id);
   }
 }
-function play(id, show, mixxx, rehearsal, score, cues, monitorDelay) {
+function play(id, show, mixxx, rehearsal, score, cues, monitorDelay, prepared) {
   stop();
   const start = audio.currentTime + 0.2,
     sources = [];
@@ -253,6 +277,26 @@ function play(id, show, mixxx, rehearsal, score, cues, monitorDelay) {
     bed.connect(master);
     bed.gain.value = 0.46;
     take.bed = bed.gain;
+    if (prepared) {
+      const player = new Audio("/bed.mp3");
+      take.player = player;
+      take.mediaNode = audio.createMediaElementSource(player);
+      take.mediaNode.connect(bed);
+      take.rehearsal = rehearsal;
+      take.next = score.windows.filter(
+        (w) => w.at < prepared.position - 2,
+      ).length;
+      take.hit = score.changes.filter((c) => c.hit < prepared.position).length;
+      if (prepared.position > 0) player.currentTime = prepared.position;
+      player.onended = () => command("ended?id=" + id);
+      player.onerror = () =>
+        issue("Prepared audio unavailable. Check the source.");
+      player.play().catch(() => {
+        if (take?.player === player)
+          issue("Enable browser audio and reopen the stage.");
+      });
+      return;
+    }
     if (mixxx) {
       const live = new AbortController();
       take.live = live;
@@ -443,7 +487,12 @@ async function playReply(event) {
     );
   }
   actor.event(event, performance.now());
-  source.onended = confirm;
+  const current = take;
+  source.onended = () => {
+    current.sources = current.sources.filter((item) => item.source !== source);
+    source.disconnect();
+    confirm();
+  };
   source.start(take.start + at);
   take.sources.push({ source, at, speech: true, chat: true });
 }
@@ -453,6 +502,20 @@ events.onmessage = async (e) => {
   const s = JSON.parse(e.data);
   if (s.cmd === "init" || s.cmd === "titles") showTitles = s.showTitles;
   if (s.cmd === "titles") return;
+  if (s.cmd === "seek" && take?.player && take.id === s.generation) {
+    take.player.currentTime = s.position;
+    take.hit = take.score.changes.filter((c) => c.hit < s.position).length;
+    actor.react("reset", performance.now());
+    return;
+  }
+  if (s.cmd === "init" && s.prepared && s.playing) {
+    if (take?.player && take.id === s.generation) {
+      silenced = s.muted;
+      voice.gain.value = s.muted ? 0 : 1;
+      return;
+    }
+    s.cmd = "start";
+  }
   if (s.cmd === "program") {
     displays = s.displays;
     return;
@@ -561,12 +624,13 @@ events.onmessage = async (e) => {
     if (latest === s.generation)
       play(
         s.generation,
-        !!s.hostModel || s.mixxx,
+        !!s.hostModel || s.mixxx || s.prepared,
         s.mixxx,
         s.rehearsal,
         s.score,
         s.cues,
         s.monitorDelay,
+        s.prepared ? s : null,
       );
   }
 };

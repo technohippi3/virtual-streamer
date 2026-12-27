@@ -11,6 +11,8 @@ import {
   deckUpdate,
   chatClip,
   chatRequest,
+  clearAudience,
+  audienceMessage,
   heard,
   opportunity,
   resetRoom,
@@ -21,6 +23,8 @@ import { createServer, type ServerResponse } from "node:http";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { rehearsalVoice } from "./src/voice.ts";
 
+import { LiveInbox } from "./src/live-chat.ts";
+import { loadPrepared } from "./src/prepared.ts";
 import { loadAvatar } from "./src/avatar.ts";
 
 const host = "127.0.0.1";
@@ -38,6 +42,7 @@ for (const name of [
   "replay.js",
   "booth.js",
   "chat.js",
+  "audience.js",
   "performer.js",
   "decks.js",
   "deck-reader.js",
@@ -70,6 +75,22 @@ let minutes: 2 | 5 | 15 =
       : 2;
 if (minutes === 15 && process.env.MIXXX !== "1")
   throw Error("Use Mixxx for a six-track set.");
+const prepared = process.env.STUDIO_SET
+  ? loadPrepared(process.env.STUDIO_SET)
+  : undefined;
+if (prepared && process.env.MIXXX === "1")
+  throw Error("Choose a prepared set or Mixxx.");
+let setStart = 0;
+function setState() {
+  return prepared && playing && setStart
+    ? {
+        prepared: true,
+        rehearsal,
+        score,
+        position: Math.max(0, (Date.now() - setStart) / 1000),
+      }
+    : {};
+}
 const recordings = [
   "connected",
   "five-minute",
@@ -93,7 +114,7 @@ function availableRecording(name: string) {
   );
 }
 let { tracks, profiles, length, score, titles, displays } =
-  prepareShow(minutes);
+  prepared?.program ?? prepareShow(minutes);
 const pool = availablePool();
 const requests = new Requests(
   displays.map((d) => d.title),
@@ -143,6 +164,42 @@ function notify(cmd: string, data: object = {}) {
         "\n\n",
     );
 }
+const room = process.env.LIVE_CHAT_URL
+  ? new LiveInbox(process.env.LIVE_CHAT_URL, (event) => {
+      if (event.kind === "clear") {
+        clearAudience(notify);
+        return;
+      }
+      if (event.kind === "request") {
+        const before = requests.snapshot().items.length;
+        requests.submit(event.title);
+        if (requests.snapshot().items.length > before)
+          notify("react", { kind: "request", automatic: true });
+        return;
+      }
+      if (
+        playing &&
+        !muted &&
+        !rehearsal &&
+        audienceMessage(event.item, "auto", notify)
+      )
+        room?.consume(event.item.token);
+    })
+  : undefined;
+function scheduleEnd(seconds: number) {
+  clearTimeout(endTimer);
+  const expected = generation;
+  endTimer = setTimeout(() => {
+    if (!playing || generation !== expected) return;
+    resetRoom();
+    room?.disconnect();
+    playing = false;
+    rehearsal = false;
+    setStart = 0;
+    notify("ended");
+  }, seconds * 1000);
+  endTimer.unref();
+}
 const server = createServer((req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
@@ -163,6 +220,7 @@ const server = createServer((req, res) => {
       "data: " +
         JSON.stringify({
           cmd: "init",
+          ...setState(),
           muted,
           playing,
           generation,
@@ -172,6 +230,11 @@ const server = createServer((req, res) => {
         "\n\n",
     );
     res.on("close", () => streams.delete(res));
+    return;
+  }
+  if (req.method === "GET" && url.pathname === "/audience") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(room?.snapshot() ?? null));
     return;
   }
   if (req.method === "GET" && url.pathname === "/requests") {
@@ -196,7 +259,11 @@ const server = createServer((req, res) => {
     "/five-minute.mp4",
     ...recordings.map((name) => "/" + recordingMedia(name)),
   ];
-  const demo = "private" + url.pathname;
+  if (prepared) media.push("/bed.mp3");
+  const demo =
+    prepared && url.pathname === "/bed.mp3"
+      ? prepared.audio
+      : "private" + url.pathname;
   if (req.method === "GET" && url.pathname === "/voice") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(
@@ -226,11 +293,14 @@ const server = createServer((req, res) => {
     const end = range?.[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
     if (start > end) return fail(416);
     res.writeHead(range ? 206 : 200, {
-      "Content-Type": url.pathname.endsWith(".webm")
-        ? "video/webm"
-        : url.pathname.endsWith(".m4a")
-          ? "audio/mp4"
-          : "video/mp4",
+      "Content-Type":
+        url.pathname === "/bed.mp3"
+          ? "audio/mpeg"
+          : url.pathname.endsWith(".webm")
+            ? "video/webm"
+            : url.pathname.endsWith(".m4a")
+              ? "audio/mp4"
+              : "video/mp4",
       "Accept-Ranges": "bytes",
       "Content-Length": end - start + 1,
       ...(range
@@ -248,10 +318,13 @@ const server = createServer((req, res) => {
     res.end(
       JSON.stringify({
         ...chatInfo(),
+        audience: !!room,
+        reviewMs: Number(process.env.STUDIO_REVIEW_MS ?? 4000),
         callLimits: turnLimits(length),
         tracks: displays.map((t) => t.title),
         displays,
         mixxx: useMixxx,
+        prepared: !!prepared,
         canPlan,
         poolCount: pool.length,
         length,
@@ -277,6 +350,26 @@ const server = createServer((req, res) => {
     if (req.headers.origin !== base || req.headers["x-rehearsal"] !== "local")
       return fail(403);
     let cmd = url.pathname.slice(1);
+    if (cmd === "audience" && room) {
+      const action = url.searchParams.get("action");
+      if (action === "connect") room.connect();
+      else if (action === "disconnect") room.disconnect();
+      else if (action === "voice" || action === "draft") {
+        if (
+          !playing ||
+          rehearsal ||
+          muted ||
+          turnPending() ||
+          !showState().hostModel
+        )
+          return fail(409);
+        const entry = room.peek(url.searchParams.get("token") ?? "");
+        if (!entry) return fail(410);
+        if (!audienceMessage(entry, action, notify)) return fail(409);
+        room.consume(entry.token);
+      } else return fail(400);
+      return fail(204);
+    }
     if (cmd === "program") {
       if (!canPlan || playing || mix || turnPending()) return fail(409);
       const n = url.searchParams.get("minutes");
@@ -338,6 +431,45 @@ const server = createServer((req, res) => {
       opportunity(url.searchParams, muted, notify);
       return fail(204);
     }
+    if (prepared && cmd === "seek") {
+      const pos = Number(url.searchParams.get("seconds"));
+      if (
+        !playing ||
+        !rehearsal ||
+        !setStart ||
+        !Number.isFinite(pos) ||
+        pos < 0 ||
+        pos >= length
+      )
+        return fail(409);
+      setStart = Date.now() - pos * 1000;
+      scheduleEnd(length - pos + 10);
+      notify("seek", { position: pos });
+      return fail(204);
+    }
+    if (
+      cmd === "show" &&
+      url.searchParams.get("audience") === "voice" &&
+      !room?.snapshot().connected
+    )
+      return fail(409);
+    if (prepared && (cmd === "show" || cmd === "mix")) {
+      if (playing || muted || turnPending()) return fail(409);
+      if (
+        cmd === "show" &&
+        !startShow(url.searchParams, generation + 1, titles, false, score, true)
+      )
+        return fail(409);
+      if (cmd === "mix") resetRoom();
+      room?.beginShow();
+      rehearsal = cmd === "mix";
+      playing = true;
+      generation++;
+      setStart = Date.now();
+      scheduleEnd(length + 10);
+      notify("start", setState());
+      return fail(204);
+    }
     if (useMixxx && (cmd === "mix" || cmd === "show")) {
       if (playing || muted || mix) return fail(409);
       score = plan(profiles, length);
@@ -347,6 +479,7 @@ const server = createServer((req, res) => {
         !startShow(url.searchParams, generation + 1, titles, true, score)
       )
         return fail(409);
+      room?.beginShow();
       playing = true;
       generation++;
       const expected = generation;
@@ -354,6 +487,7 @@ const server = createServer((req, res) => {
         if (expected !== generation) return;
         clearTimeout(endTimer);
         resetRoom();
+        room?.disconnect();
         mix = undefined;
         playing = false;
         rehearsal = false;
@@ -428,26 +562,21 @@ const server = createServer((req, res) => {
     }
     if (cmd !== "unmute") cancelTurn();
     if (cmd === "start") {
+      setStart = 0;
+      rehearsal = false;
+      room?.beginShow();
       playing = true;
       generation++;
       // The normal end follows the audio clock. A suspended scene may never report it.
-      clearTimeout(endTimer);
-      const expected = generation;
-      endTimer = setTimeout(
-        () => {
-          if (!playing || expected !== generation) return;
-          resetRoom();
-          playing = false;
-          notify("ended");
-        },
-        (showState().hostModel ? length + 5 : 125) * 1000,
-      );
-      endTimer.unref();
+      scheduleEnd(showState().hostModel ? length + 5 : 125);
     }
     if (cmd === "stop" || cmd === "ended") {
+      room?.disconnect();
       clearTimeout(endTimer);
       resetRoom();
       playing = false;
+      setStart = 0;
+      rehearsal = false;
     }
     if (cmd === "mute" || cmd === "unmute") muted = cmd === "mute";
     notify(cmd, cmd === "start" && showState().hostModel ? { score } : {});

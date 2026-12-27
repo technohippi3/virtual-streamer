@@ -98,12 +98,13 @@ export function plan(
   profiles: Profile[],
   length = 120,
   random = Math.random,
+  timeline?: { starts: number[]; fade: number },
 ): Score {
-  const club = profiles.length === 6;
-  const fade = club ? (16 * 60) / 90 : 8;
-  const starts = profiles.map(
-    (_, i) => i * (club ? (224 * 60) / 90 : length / 2 - 4),
-  );
+  const club = !!timeline || profiles.length === 6;
+  const fade = timeline?.fade ?? (club ? (16 * 60) / 90 : 8);
+  const starts =
+    timeline?.starts ??
+    profiles.map((_, i) => i * (club ? (224 * 60) / 90 : length / 2 - 4));
   const cross = starts[1] ?? null;
   const changes = profiles.flatMap(({ changes }, i) => {
     const offset = starts[i];

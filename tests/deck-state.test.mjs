@@ -273,3 +273,21 @@ test("laughter and thanks each close the eyelids only once", async () => {
     }
   }
 });
+
+test("prepared audio follows both decks through a seek, a reverse fade and the last track", async () => {
+  const { preparedDecks } = await import("../public/deck-state.js");
+  const displays = [0, 1, 2].map(() => ({
+    duration: 100,
+    bpm: 174,
+    meter: Array(500).fill(74),
+  }));
+  const sample = (t) =>
+    preparedDecks(t, displays, { starts: [0, 80, 160], fade: 20 });
+  assert.equal(sample(90).fader, 0);
+  assert.equal(sample(172).a.index, 2);
+  assert.equal(sample(172).b.index, 1);
+  assert.equal(sample(172).phase, "mix");
+  assert.equal(sample(217).a.seconds, 57);
+  assert.equal(sample(217).b.loaded, false);
+  assert.equal(sample(25).a.level, 0.74);
+});

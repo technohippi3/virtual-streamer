@@ -15,6 +15,8 @@ export type Cue = {
   music?: string;
   quiet?: number;
   viewer?: string;
+  viewerTrack?: string;
+  textOnly?: boolean;
 };
 // Only the operator sets the character brief. Viewer text goes in the user message.
 const persona =
@@ -58,7 +60,15 @@ export function promptFor(cue: Cue, history: Exchange[]) {
     const messages = [
       {
         role: "system",
-        content: system + "\n" + (cue.viewer ? replyTask : musicTask),
+        content:
+          (cue.textOnly
+            ? system.replace("spoken English line", "English chat reply")
+            : system) +
+          "\n" +
+          (cue.viewer ? replyTask : musicTask) +
+          (cue.viewerTrack
+            ? " Viewer may hear an earlier track. Only identify it when certain."
+            : ""),
       },
       { role: "user", content: JSON.stringify({ history: recent, ...cue }) },
     ];

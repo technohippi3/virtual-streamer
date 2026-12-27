@@ -26,10 +26,15 @@ function call<A>(
 }
 
 // Stop and timeout both interrupt the in-flight fetch. A pass never enters TTS.
-export function hostTurn(ports: Providers, deadlineMs: number) {
+export function hostTurn(
+  ports: Providers,
+  deadlineMs: number,
+  textOnly = false,
+) {
   return Effect.gen(function* () {
     const decision = yield* call("OpenRouter", ports.think);
-    if (!decision.reply) return { ...decision, wav: undefined, voiceMs: 0 };
+    if (textOnly || !decision.reply)
+      return { ...decision, wav: undefined, voiceMs: 0 };
     const line = decision.reply;
     const start = Date.now();
     const wav = yield* call("Fish", (signal) => ports.speak(line, signal));

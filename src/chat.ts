@@ -32,6 +32,7 @@ export function answer(
   signal: AbortSignal,
   deadlineMs: number,
   check?: (result: Awaited<ReturnType<typeof decide>>) => void,
+  textOnly = false,
 ) {
   if (!rates.has(selected) || !routerKey || !fishKey || !enabled)
     throw Error("Chat unavailable");
@@ -60,6 +61,7 @@ export function answer(
         synthesize(fishKey, line, signal, deliveryFor(cue.kind)),
     },
     deadlineMs,
+    textOnly,
   );
   return Effect.runPromise(program, { signal });
 }

@@ -83,3 +83,46 @@ export function maySpeak(score, at, duration) {
     !score.protected.some(([lo, hi]) => at < hi && end > lo)
   );
 }
+
+// The prepared mix is a single seekable stream. Both decks follow its media clock.
+export function preparedDecks(t, displays, score) {
+  const i = Math.max(
+    0,
+    score.starts.findLastIndex((start) => start <= t),
+  );
+  const progress = Math.max(0, Math.min(1, (t - score.starts[i]) / score.fade));
+  const overlap = i > 0 && progress < 1;
+  function deck(index) {
+    const d = displays[index];
+    if (!d)
+      return {
+        index,
+        loaded: false,
+        playing: false,
+        seconds: 0,
+        length: 0,
+        level: 0,
+      };
+    const elapsed = t - score.starts[index];
+    const playing = elapsed >= 0 && elapsed < d.duration;
+    return {
+      index,
+      loaded: true,
+      playing,
+      length: d.duration,
+      bpm: d.bpm,
+      beatOffset: d.beatOffset,
+      seconds: Math.max(0, Math.min(d.duration, elapsed)),
+      level: playing ? (d.meter[Math.floor(elapsed * 5)] ?? 0) / 100 : 0,
+    };
+  }
+  const other = overlap ? i - 1 : i + 1;
+  const sign = i % 2 ? 1 : -1;
+  return {
+    position: t,
+    phase: overlap ? "mix" : i % 2 ? "second" : "first",
+    a: deck(i % 2 ? other : i),
+    b: deck(i % 2 ? i : other),
+    fader: overlap ? sign * (2 * progress - 1) : sign,
+  };
+}

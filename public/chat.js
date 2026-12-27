@@ -27,7 +27,7 @@ rehearse.onclick = async () => {
     });
     if (!res.ok) throw Error();
   } catch {
-    progress.textContent = "Could not start Mixxx.";
+    progress.textContent = "Could not start playback.";
     chatRefresh();
   }
 };
@@ -53,6 +53,9 @@ paid.onchange = () => chatRefresh();
 go.onclick = async () => {
   go.disabled = true;
   const params = new URLSearchParams({ model: hostChoice.value });
+  const auto = document.querySelector("#auto-voice");
+  if (auto.checked && !auto.disabled) params.set("audience", "voice");
+  auto.checked = false;
   if (paid.checked) {
     params.set("paid", "once");
     params.set("budget", "cent");
@@ -175,6 +178,8 @@ fetch("/chat")
       reason,
       tracks,
       mixxx,
+      prepared,
+      reviewMs,
       length,
       returns,
       displays,
@@ -187,7 +192,18 @@ fetch("/chat")
       document.querySelector("#planner").hidden = !canPlan;
       document.querySelector("#pool-count").textContent =
         poolCount + " prepared";
-      document.querySelector("#mixer").hidden = !mixxx;
+      document.querySelector("#mixer").hidden = !(mixxx || prepared);
+      if (prepared) {
+        document.querySelector("#jump").hidden = false;
+        document.querySelector("#rehearse").textContent = "Play prepared set";
+        document.querySelector("#decks").textContent =
+          "Music only · No API calls";
+        document.querySelector("#set-position").max = String(
+          Math.floor(length - 1),
+        );
+      }
+      document.querySelector("#review-note").textContent =
+        "At least " + reviewMs / 1000 + "s to cancel speech.";
       for (const id of paidIds) {
         const label =
           {
@@ -237,7 +253,8 @@ events.addEventListener("message", (event) => {
   if (s.cmd === "init" || s.cmd === "titles")
     titleSwitch.checked = s.showTitles;
   if (s.cmd === "decks" || s.cmd === "titles") return;
-  if (s.cmd === "warming" || s.cmd === "start") rehearsing = !!s.rehearsal;
+  if (s.cmd === "warming" || s.cmd === "start" || s.cmd === "init")
+    rehearsing = !!s.rehearsal;
   if (!s.playing) rehearsing = false;
   onShow = !!s.hostModel;
   if (onShow) hostChoice.value = s.hostModel;
@@ -259,11 +276,21 @@ events.addEventListener("message", (event) => {
   switch (s.cmd) {
     case "thinking":
       busy = true;
+      if (s.audience) {
+        incoming.textContent = s.audience;
+        answer.textContent = "";
+      }
       if (s.automatic) {
         incoming.textContent = s.action;
         answer.textContent = "";
       }
-      progress.textContent = "Thinking and preparing voice…";
+      progress.textContent = s.textOnly
+        ? "Drafting a private reply…"
+        : "Thinking and preparing voice…";
+      break;
+    case "draft":
+      answer.textContent = s.line;
+      settle("Private draft · Copy to chat if you choose.");
       break;
     case "review": {
       answer.textContent = s.line;

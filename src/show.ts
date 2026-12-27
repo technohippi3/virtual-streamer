@@ -11,7 +11,12 @@ export function reservePerCall(model: string) {
   return (4096 * price.prompt + 384 * price.completion) / 1e6;
 }
 export function turnLimit(model: string, seconds: number) {
-  const desired = seconds === 900 ? 24 : seconds === 300 ? 9 : maxTurns;
+  const desired =
+    seconds >= 900
+      ? Math.ceil((seconds / 900) * 24)
+      : seconds === 300
+        ? 9
+        : maxTurns;
   return Math.min(desired, Math.floor(showBudget / reservePerCall(model)));
 }
 export function turnLimits(seconds: number) {

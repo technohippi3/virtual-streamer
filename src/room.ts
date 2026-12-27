@@ -1,3 +1,4 @@
+import type { Entry } from "./live-chat.ts";
 import type { Requests } from "./requests.ts";
 import { elapsed, monitorDelay, type Reading } from "./mixxx.ts";
 import { randomUUID } from "node:crypto";
@@ -8,16 +9,31 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { fits, type Score, type Window } from "./score.ts";
 type Notify = (cmd: string, data?: object) => void;
+const reviewMs = Number(process.env.STUDIO_REVIEW_MS ?? 4000);
+const audienceDelay = Number(process.env.LIVE_CHAT_DELAY_SECONDS ?? 15);
+if (
+  !Number.isInteger(reviewMs) ||
+  reviewMs < 1000 ||
+  reviewMs > 10000 ||
+  !Number.isFinite(audienceDelay) ||
+  audienceDelay < 0 ||
+  audienceDelay > 120
+)
+  throw Error("Check the review window and audience delay settings.");
+
+type Spoken = Exchange & { viewerKey?: string };
 type Turn = {
+  viewerKey?: string;
   id: string;
   controller: AbortController;
   wav?: Buffer;
   timer?: NodeJS.Timeout;
-  delivered?: Exchange;
+  delivered?: Spoken;
 };
 type Show = {
   id: number;
   model: string;
+  autoAudience: boolean;
   tracks: string[];
   score: Score;
   lastReading?: number;
@@ -31,7 +47,7 @@ type Show = {
   decks?: Reading;
 };
 let active: Turn | undefined, show: Show | undefined;
-let history: Exchange[] = [];
+let history: Spoken[] = [];
 let last = "",
   lastAt = 0,
   epoch = 0;
@@ -56,6 +72,7 @@ export function showState() {
   return show
     ? {
         hostModel: show.model,
+        autoAudience: show.autoAudience,
         used: show.allowance.used,
         limit: show.allowance.limit,
         spent: show.allowance.spent,
@@ -69,6 +86,7 @@ export function startShow(
   tracks: string[],
   external = false,
   score = fallback(tracks),
+  prepared = false,
 ) {
   const model = params.get("model") ?? "";
   const valid = rates.has(model) && params.get("paid") === "once";
@@ -77,6 +95,7 @@ export function startShow(
   show = {
     id,
     model,
+    autoAudience: params.get("audience") === "voice",
     tracks,
     score,
     allowance: new ShowAllowance(
@@ -86,7 +105,7 @@ export function startShow(
     ),
     lastAttempt: -Infinity,
     external,
-    start: 0,
+    start: prepared ? Date.now() : 0,
 
     lastCue: -1,
     lastSpoken: 0,
@@ -99,7 +118,7 @@ export function chatClip(path: string) {
 // A completed source, in either renderer, can acknowledge a turn exactly once.
 export function heard(id: string) {
   if (!active?.delivered || active.id !== id) return;
-  history = [...history, active.delivered].slice(-4);
+  history = [...history, active.delivered].slice(-256);
   active.delivered = undefined;
   if (show) show.lastSpoken = position();
 }
@@ -157,7 +176,7 @@ export function opportunity(
 function consider(index: number, muted: boolean, notify: Notify) {
   if (!show) return;
   const scene = show.score.windows[index];
-  if (index === 0) show.start = Date.now();
+  if (index === 0 && !show.start) show.start = Date.now();
   const t = position();
   if (t < scene.at - 0.5) return;
   show.lastCue = index;
@@ -188,11 +207,65 @@ function available(start: number, duration: number, window?: Window) {
   return fits(show.score, start, duration, window);
 }
 
+// Keep distinct viewer threads for this show only. Never send the viewer key to a provider.
+export function thread(
+  history: Spoken[],
+  viewerKey?: string,
+  automatic = false,
+): Exchange[] {
+  return (
+    automatic ? history : history.filter((h) => h.viewerKey === viewerKey)
+  )
+    .slice(-4)
+    .map(({ viewer, host }) => ({ viewer, host }));
+}
+export function clearAudience(notify: Notify) {
+  history = history.filter((h) => !h.viewerKey);
+  if (active?.viewerKey) {
+    cancelTurn();
+    notify("cancel");
+  }
+}
+export function audienceMessage(
+  item: Entry,
+  mode: "auto" | "voice" | "draft",
+  notify: Notify,
+) {
+  if (
+    !show ||
+    active ||
+    (!show.start && !show.decks) ||
+    (mode === "auto" && !show.autoAudience) ||
+    Date.now() - item.received > 45000 ||
+    !suitableForAir(item.text)
+  )
+    return false;
+  const cue = boothContext("chat", item.text);
+  const heardAt =
+    position() -
+    (show.external ? monitorDelay : 0) -
+    audienceDelay -
+    (Date.now() - item.received) / 1000;
+  const earlier = context(
+    show.tracks,
+    "chat",
+    Math.max(0, heardAt),
+    0,
+    undefined,
+    show.score,
+  );
+  if (earlier.now !== cue.now) cue.viewerTrack = earlier.now;
+  if (mode === "draft") cue.textOnly = true;
+  void perform(cue, show.model, notify, undefined, item.viewerKey);
+  return turnPending();
+}
+
 async function perform(
   cue: Cue,
   selected: string,
   notify: Notify,
   window?: Window,
+  viewerKey?: string,
 ) {
   if (show) {
     if (show.allowance.stopped)
@@ -204,6 +277,7 @@ async function perform(
       return "No more turns in this show.";
     if (
       cue.viewer &&
+      !cue.textOnly &&
       ((show.lastSpoken && quiet() < 20) ||
         !available(position() + 6 - (show.external ? monitorDelay : 0), 3))
     )
@@ -213,7 +287,11 @@ async function perform(
     show.lastAttempt = position();
   }
   const allowance = show?.allowance;
-  const turn: Turn = { id: randomUUID(), controller: new AbortController() };
+  const turn: Turn = {
+    viewerKey,
+    id: randomUUID(),
+    controller: new AbortController(),
+  };
   active = turn;
   const automatic = !cue.viewer;
   // Only a fixed expression ID can reach the stage. The chat filter has already run.
@@ -231,15 +309,21 @@ async function perform(
           : /\b(?:tease|cheeky|dare|bet you)\b|[😉😏]/iu.test(textForMood)
             ? "playful"
             : "smile";
-  notify("thinking", { action: cue.action, automatic, intent });
+  notify("thinking", {
+    action: cue.action,
+    automatic,
+    intent,
+    ...(viewerKey ? { audience: cue.viewer, textOnly: cue.textOnly } : {}),
+  });
   try {
     const outcome = await answer(
       cue,
-      history,
+      thread(history, viewerKey, automatic),
       selected,
       turn.controller.signal,
       show ? 12000 : 30000,
       allowance ? (result) => allowance.record(result) : undefined,
+      cue.textOnly,
     );
     if (active !== turn) return "Canceled.";
     if (!outcome.ok) {
@@ -249,6 +333,12 @@ async function perform(
       return text;
     }
     const line = outcome.line;
+    if (cue.textOnly) {
+      cancelTurn();
+      if (line.reply) notify("draft", { line: line.reply });
+      else notify("passed", { text: "No draft for this message." });
+      return "Ready";
+    }
     const duration = line.wav ? Math.ceil(line.wav.length / 96) : 0;
     // The private monitor trails the deck. Leave the full operator preview intact.
     const lag = show?.external ? monitorDelay : 0;
@@ -259,7 +349,7 @@ async function perform(
         ? Math.max(window.from, window.until - duration / 1000 - 1.15)
         : (window?.from ?? 0);
     const delay = Math.max(
-      4000,
+      reviewMs,
       Math.ceil((target + lag + margin - position()) * 1000),
     );
     const late = !available(
@@ -271,7 +361,9 @@ async function perform(
       !line.reply ||
       !line.wav ||
       late ||
-      history.some((h) => h.host.toLowerCase() === line.reply?.toLowerCase())
+      history
+        .slice(-4)
+        .some((h) => h.host.toLowerCase() === line.reply?.toLowerCase())
     ) {
       cancelTurn();
       const text = late
@@ -301,7 +393,7 @@ async function perform(
         });
         return;
       }
-      turn.delivered = { viewer: cue.viewer, host };
+      turn.delivered = { viewerKey, viewer: cue.viewer, host };
       notify("speak", { clip: "/reply/" + turn.id, intent });
       turn.timer = setTimeout(() => {
         if (active === turn) {

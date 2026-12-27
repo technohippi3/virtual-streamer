@@ -55,4 +55,4 @@ A standby message can spend one paid call. A connected show can generate lines o
 
 Set `HOST_PERSONA` to a brief of at most 320 UTF-8 bytes. Edit `src/script.ts` for scripted lines. To cache Fish clips using a configured Infisical project, run `npm run prepare:fish` for the preview and `npm run prepare:fish -- --booth` for the longer script. These commands contact Fish for missing clips. Neither runs during installation or tests.
 
-The chat box is a simulator. Keep a human operator on the controls. Test delivery, cancellation and fallback behavior before adding a real chat connector.
+The test chat box is a simulator. For real audience input and long sets, see [the show guide](live.md). Keep a human operator on the controls. Test delivery, cancellation and fallback behavior before adding a real chat connector.
