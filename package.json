@@ -1,0 +1,37 @@
+{
+  "name": "virtual-streamer",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.2.0"
+  },
+  "scripts": {
+    "start": "node service.ts",
+    "check": "tsc --noEmit && node scripts/check-js.mjs",
+    "prepare:fish": "infisical run --env=dev --include-imports=false --silent -- node scripts/prepare.ts",
+    "chat": "infisical run --env=dev --include-imports=false --silent -- env ENABLE_CHAT=1 node service.ts",
+    "test": "node --test tests/*.test.ts tests/*.test.mjs",
+    "mixxx": "MIXXX=1 node service.ts",
+    "studio": "MIXXX=1 npm run chat",
+    "pool": "node src/crate.ts --prepare",
+    "plan": "node src/crate.ts",
+    "club": "SET_MINUTES=15 npm run studio",
+    "setup": "python3 scripts/sample.py && npm run doctor",
+    "doctor": "node scripts/doctor.ts",
+    "avatar": "node scripts/avatar.ts",
+    "connected": "ENABLE_CHAT=1 node --env-file-if-exists=.env service.ts",
+    "test:browser": "sh scripts/check.sh --isolation"
+  },
+  "dependencies": {
+    "effect": "4.2.2",
+    "pixi-live2d-display": "0.4.0",
+    "pixi.js": "6.5.10"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "playwright-core": "1.66.1",
+    "typescript": "5.9.3"
+  },
+  "license": "AGPL-3.0-only",
+  "description": "A local Live2D host, voice and DJ booth for OBS."
+}
